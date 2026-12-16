@@ -363,6 +363,276 @@ alone is not meaningful because it is not a file resource and may legitimately r
 
 ---
 
+## Integrating Object Storage (Azurite)
+
+Azurite is used as a local Azure Blob Storage emulator for Strapi media uploads.
+
+It provides an Azure Blob Storage-compatible API, allowing Strapi to use the same Azure Storage upload provider configuration in both environments without requiring a real Azure Storage account.
+
+Two independent Azurite instances are deployed:
+
+| Service | Environment | Storage Account |
+|---|---|---|
+| `azurite-staging` | Staging | `kielstaging` |
+| `azurite-preprod` | Pre-production | `kielpreprod` |
+
+Each instance has its own persistent Docker volume and is isolated through its respective internal Docker network.
+
+## Architecture
+
+```text
+                 STAGING
+              ┌──────────────┐
+              │  cms-staging │
+              └──────┬───────┘
+                     │
+                     │ staging_internal
+                     │
+              ┌──────▼─────────┐
+              │ azurite-staging│
+              └──────┬─────────┘
+                     │
+              staging_azurite_data
+
+
+               PRE-PRODUCTION
+              ┌──────────────┐
+              │  cms-preprod │
+              └──────┬───────┘
+                     │
+                     │ preprod_internal
+                     │
+              ┌──────▼─────────┐
+              │ azurite-preprod│
+              └──────┬─────────┘
+                     │
+              preprod_azurite_data
+```
+
+Azurite is not exposed publicly. It is accessible only through the corresponding Docker internal network.
+
+## Environment Variables
+
+Azurite credentials and Strapi upload configuration are maintained in the root `.env` file.
+
+The following variables are required:
+
+```env
+### PRE-PROD - AZURITE
+AZURITE_PREPROD_ACCOUNT=kielpreprod
+AZURITE_PREPROD_KEY=<REDACTED>
+
+### STAGING - AZURITE
+AZURITE_STAGING_ACCOUNT=kielstaging
+AZURITE_STAGING_KEY=<REDACTED>
+```
+
+The corresponding Strapi configuration references the same account names and keys:
+
+```env
+### STAGING - STRAPI UPLOAD
+STAGING_UPLOAD_PROVIDER=strapi-provider-upload-azure-storage
+STAGING_UPLOAD_AZURE_ACCOUNT=kielstaging
+STAGING_UPLOAD_AZURE_ACCOUNT_KEY=${AZURITE_STAGING_KEY}
+STAGING_UPLOAD_AZURE_CONTAINER=kiel-cms
+STAGING_UPLOAD_AZURE_ENDPOINT=http://azurite-staging:10000/kielstaging
+STAGING_UPLOAD_AZURE_PUBLIC_URL=<PUBLIC_URL>
+STAGING_UPLOAD_AZURE_PATH=uploads
+
+### PRE-PROD - STRAPI UPLOAD
+PREPROD_UPLOAD_PROVIDER=strapi-provider-upload-azure-storage
+PREPROD_UPLOAD_AZURE_ACCOUNT=kielpreprod
+PREPROD_UPLOAD_AZURE_ACCOUNT_KEY=${AZURITE_PREPROD_KEY}
+PREPROD_UPLOAD_AZURE_CONTAINER=kiel-cms
+PREPROD_UPLOAD_AZURE_ENDPOINT=http://azurite-preprod:10000/kielpreprod
+PREPROD_UPLOAD_AZURE_PUBLIC_URL=<PUBLIC_URL>
+PREPROD_UPLOAD_AZURE_PATH=uploads
+```
+
+`UPLOAD_AZURE_PUBLIC_URL` must be configured with a URL accessible to clients that need to retrieve uploaded media. The internal Azurite endpoint is intended for Strapi-to-Azurite communication and should not be used as a public browser URL.
+
+## Strapi Integration
+
+The CMS Docker Compose configuration passes the environment-specific upload variables to each Strapi instance.
+
+Staging:
+
+```yaml
+UPLOAD_PROVIDER: ${STAGING_UPLOAD_PROVIDER}
+UPLOAD_AZURE_ACCOUNT: ${STAGING_UPLOAD_AZURE_ACCOUNT}
+UPLOAD_AZURE_ACCOUNT_KEY: ${STAGING_UPLOAD_AZURE_ACCOUNT_KEY}
+UPLOAD_AZURE_CONTAINER: ${STAGING_UPLOAD_AZURE_CONTAINER}
+UPLOAD_AZURE_ENDPOINT: ${STAGING_UPLOAD_AZURE_ENDPOINT}
+UPLOAD_AZURE_PUBLIC_URL: ${STAGING_UPLOAD_AZURE_PUBLIC_URL}
+UPLOAD_AZURE_PATH: ${STAGING_UPLOAD_AZURE_PATH}
+```
+
+Pre-production:
+
+```yaml
+UPLOAD_PROVIDER: ${PREPROD_UPLOAD_PROVIDER}
+UPLOAD_AZURE_ACCOUNT: ${PREPROD_UPLOAD_AZURE_ACCOUNT}
+UPLOAD_AZURE_ACCOUNT_KEY: ${PREPROD_UPLOAD_AZURE_ACCOUNT_KEY}
+UPLOAD_AZURE_CONTAINER: ${PREPROD_UPLOAD_AZURE_CONTAINER}
+UPLOAD_AZURE_ENDPOINT: ${PREPROD_UPLOAD_AZURE_ENDPOINT}
+UPLOAD_AZURE_PUBLIC_URL: ${PREPROD_UPLOAD_AZURE_PUBLIC_URL}
+UPLOAD_AZURE_PATH: ${PREPROD_UPLOAD_AZURE_PATH}
+```
+
+The Strapi upload provider is:
+
+`strapi-provider-upload-azure-storage`
+
+Its configuration uses:
+
+- Authentication type: `default`
+- Public access type: `blob`
+- Automatic container creation: enabled
+- Default upload path: `uploads`
+
+The container is created automatically when the first file is uploaded.
+
+## Deployment
+
+All commands must be executed from the infrastructure repository root.
+
+### Validate Configuration
+
+```bash
+docker compose \
+  --env-file .env \
+  -f azurite/compose.yaml \
+  config
+```
+
+### Start Azurite
+
+```bash
+docker compose \
+  --env-file .env \
+  -f azurite/compose.yaml \
+  up -d
+```
+
+### Check Running Containers
+
+```bash
+docker ps --filter name=azurite
+```
+
+### Check Logs
+
+Pre-production:
+
+```bash
+docker logs azurite-preprod
+```
+
+Staging:
+
+```bash
+docker logs azurite-staging
+```
+
+Expected startup message:
+
+```text
+Azurite Blob service is starting on 0.0.0.0:10000
+Azurite Blob service successfully listens on http://0.0.0.0:10000
+```
+
+### Restart Azurite
+
+```bash
+docker compose \
+  --env-file .env \
+  -f azurite/compose.yaml \
+  restart
+```
+
+### Recreate Azurite
+
+Use this when changing credentials or container configuration:
+
+```bash
+docker compose \
+  --env-file .env \
+  -f azurite/compose.yaml \
+  up -d --force-recreate
+```
+
+When changing the CMS upload environment variables, recreate the corresponding CMS containers as well.
+
+## Deployment Verification
+
+### Verify Network Connectivity
+
+Test connectivity from the CMS containers.
+
+Pre-production:
+
+```bash
+docker exec cms-preprod node -e \
+  "fetch('http://azurite-preprod:10000').then(r => console.log(r.status)).catch(console.error)"
+```
+
+Staging:
+
+```bash
+docker exec cms-staging node -e \
+  "fetch('http://azurite-staging:10000').then(r => console.log(r.status)).catch(console.error)"
+```
+
+An HTTP 400 response is expected when requesting the Blob service root without a valid Azure Storage API request. It confirms that the service is reachable.
+
+### Verify CMS Environment Variables
+
+```bash
+docker exec cms-staging printenv | grep '^UPLOAD_'
+```
+
+```bash
+docker exec cms-preprod printenv | grep '^UPLOAD_'
+```
+
+Verify that the account, endpoint, container and provider settings match the intended environment.
+
+### Verify Upload Provider Installation
+
+```bash
+docker exec cms-staging node -e \
+  "console.log(require.resolve('strapi-provider-upload-azure-storage'))"
+```
+
+The provider and its Azure SDK dependencies are installed as part of the CMS image.
+
+## Persistent Storage
+
+Azurite uses separate Docker volumes:
+
+| Volume | Purpose |
+|---|---|
+| `kiel-sealevel_staging_azurite_data` | Staging Blob Storage data |
+| `kiel-sealevel_preprod_azurite_data` | Pre-production Blob Storage data |
+
+These volumes are external Docker volumes and must exist before starting the services.
+
+They preserve uploaded files across container recreation and restarts.
+
+**Important:** Do not remove these volumes during routine deployments. Removing them permanently deletes the corresponding environment's stored media unless backups are available.
+
+## Important Considerations
+
+- Staging and pre-production use independent Azurite instances.
+- Each instance uses its own storage account credentials.
+- Each instance is connected only to its corresponding internal Docker network.
+- Azurite Blob Storage is not exposed directly to the internet.
+- No host port mappings are required.
+- The internal endpoints are used by Strapi, not by frontend browsers.
+- Public media URLs must be configured separately.
+
+---
+
 # 8. Frontend Integration
 
 The frontend is a static SPA served by NGINX.
