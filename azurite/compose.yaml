@@ -1,0 +1,71 @@
+
+services:
+  ### PRE-PRODUCTION AZURITE
+
+  azurite-preprod:
+    image: mcr.microsoft.com/azure-storage/azurite
+    container_name: azurite-preprod
+    hostname: azurite-preprod
+    restart: unless-stopped
+
+    command: >
+      azurite-blob
+      --blobHost 0.0.0.0
+      --location /data
+      --disableProductStyleUrl
+      --disableTelemetry
+
+    environment:
+      AZURITE_ACCOUNTS: "${AZURITE_PREPROD_ACCOUNT}:${AZURITE_PREPROD_KEY}"
+
+    volumes:
+      - preprod_azurite_data:/data
+
+    networks:
+      - preprod_internal
+
+
+  ### STAGING AZURITE
+
+  azurite-staging:
+    image: mcr.microsoft.com/azure-storage/azurite
+    container_name: azurite-staging
+    hostname: azurite-staging
+    restart: unless-stopped
+
+    command: >
+      azurite-blob
+      --blobHost 0.0.0.0
+      --location /data
+      --disableProductStyleUrl
+      --disableTelemetry
+
+    environment:
+      AZURITE_ACCOUNTS: "${AZURITE_STAGING_ACCOUNT}:${AZURITE_STAGING_KEY}"
+
+    volumes:
+      - staging_azurite_data:/data
+
+    networks:
+      - staging_internal
+
+
+volumes:
+  preprod_azurite_data:
+    external: true
+    name: kiel-sealevel_preprod_azurite_data
+
+  staging_azurite_data:
+    external: true
+    name: kiel-sealevel_staging_azurite_data
+
+
+networks:
+  preprod_internal:
+    external: true
+    name: kiel-sealevel_preprod_internal
+
+  staging_internal:
+    external: true
+    name: kiel-sealevel_staging_internal
+
