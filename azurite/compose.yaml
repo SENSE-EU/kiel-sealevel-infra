@@ -23,7 +23,7 @@ services:
 
     networks:
       - preprod_internal
-
+      - preprod_media_proxy
 
   ### STAGING AZURITE
 
@@ -48,6 +48,7 @@ services:
 
     networks:
       - staging_internal
+      - staging_media_proxy
 
 
 volumes:
@@ -69,3 +70,10 @@ networks:
     external: true
     name: kiel-sealevel_staging_internal
 
+  preprod_media_proxy:
+    external: true
+    name: kiel-sealevel_preprod_media_proxy
+
+  staging_media_proxy:
+    external: true
+    name: kiel-sealevel_staging_media_proxy
