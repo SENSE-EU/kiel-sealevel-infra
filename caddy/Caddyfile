@@ -13,6 +13,22 @@ kiel-sealevel.westeurope.cloudapp.azure.com {
         reverse_proxy cms-preprod:1337
     }
 
+    # Public media - read only
+    @preprodMedia {
+        path /media/*
+        method GET HEAD
+    }
+
+    handle @preprodMedia {
+        uri strip_prefix /media
+        reverse_proxy azurite-preprod:10000
+    }
+
+    # Reject other media operations
+    handle /media/* {
+        respond "Method not allowed" 405
+    }
+
     handle_path /cms/* {
         reverse_proxy cms-preprod:1337
     }
@@ -30,6 +46,22 @@ kiel-sealevel.westeurope.cloudapp.azure.com:8443 {
     @strapiAdmin path /admin /admin/*
     handle @strapiAdmin {
         reverse_proxy cms-staging:1337
+    }
+
+    # Public media - read only
+    @stagingMedia {
+        path /media/*
+        method GET HEAD
+    }
+
+    handle @stagingMedia {
+        uri strip_prefix /media
+        reverse_proxy azurite-staging:10000
+    }
+
+    # Reject other media operations
+    handle /media/* {
+        respond "Method not allowed" 405
     }
 
     handle_path /cms/* {

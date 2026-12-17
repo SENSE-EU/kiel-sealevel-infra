@@ -20,6 +20,8 @@ services:
     networks:
       - staging_proxy
       - preprod_proxy
+      - staging_media_proxy
+      - preprod_media_proxy
 
 
 volumes:
@@ -39,3 +41,10 @@ networks:
     external: true
     name: kiel-sealevel_preprod_proxy
 
+  staging_media_proxy:
+    external: true
+    name: kiel-sealevel_staging_media_proxy
+
+  preprod_media_proxy:
+    external: true
+    name: kiel-sealevel_preprod_media_proxy
