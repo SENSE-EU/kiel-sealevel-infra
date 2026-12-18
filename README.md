@@ -1099,8 +1099,10 @@ docker logs -f watchtower-preprod
 | `postgres-*` | `pg_isready` for the configured user and database | 10s | none |
 | `cms-*` | Node `fetch` of `http://127.0.0.1:1337/admin`. Healthy if the status is below 500 | 30s | 60s |
 | `frontend-*` | `wget --spider http://127.0.0.1:8080/` | 30s | 10s |
+| `azurite-*` | Node TCP connect to `127.0.0.1:10000` | 30s | 10s | # optional
+| `caddy-rp` | `wget --spider http://127.0.0.1:2019/config/` (admin API) | 30s | 10s | # optional
 
-Watchtower has a built-in healthcheck from its image. Azurite and Caddy have no healthcheck.
+Watchtower has a built-in healthcheck from its image. Azurite and Caddy checks can be defined in their compose files (section 20).
 
 View health status:
 
@@ -1826,3 +1828,71 @@ Notes:
 - On a fresh Azurite volume, the Strapi provider creates the `kiel-cms` container on the first upload with public `blob` access, so the fix in section 17 is not needed.
 - If the original secrets are not available, the new environment starts empty. Data from an old database or from encrypted fields cannot be used with new secrets.
 - Keep the `myapp_caddy_data` volume when moving to a new host if possible. Without it, Caddy requests new certificates, which is subject to Let's Encrypt rate limits.
+
+---
+
+# 20. Healthchecks for Azurite and Caddy
+
+Azurite and Caddy have no healthcheck in their images, so `docker ps` shows no health status for them. The checks below are defined in the compose files. They give a health signal in `docker ps` and allow `depends_on: condition: service_healthy` to be used later.
+
+## Azurite
+
+The Azurite image has no `curl` or `wget`, but it includes Node. The check opens a TCP connection to the blob port. Add it to both Azurite services in `azurite/compose.yaml`:
+
+```yaml
+    healthcheck:
+      test:
+        - CMD
+        - node
+        - -e
+        - "require('net').connect(10000,'127.0.0.1').on('connect',()=>process.exit(0)).on('error',()=>process.exit(1))"
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
+```
+
+This only proves that the port accepts connections, which detects a crashed or hung process. It does not validate storage operations. An anonymous HTTP request to the service root returns `400`, and a meaningful request needs a signed call or a public blob.
+
+## Caddy
+
+The `caddy:2` image includes BusyBox `wget`, and the Caddy admin API listens on `localhost:2019` inside the container. Add this to `caddy/compose.yaml`:
+
+```yaml
+    healthcheck:
+      test:
+        - CMD-SHELL
+        - wget -q --spider http://127.0.0.1:2019/config/ || exit 1
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
+```
+
+The admin endpoint is not published on the host (only `80`, `443` and `8443` are), so it stays internal. The check confirms that Caddy is running and has a loaded configuration. It does not confirm that every upstream (CMS, frontend, Azurite) is reachable.
+
+## Applying the changes
+
+Healthchecks are part of the container configuration. Watchtower does not apply them, and a plain restart does not either. Recreate the containers:
+
+```bash
+docker compose --env-file .env -f azurite/compose.yaml up -d
+docker compose --env-file .env -f caddy/compose.yaml up -d
+```
+
+Compose recreates only the services whose configuration changed. This causes a few seconds of downtime: media is unavailable while Azurite restarts, and all traffic is interrupted while Caddy restarts. Do it in a quiet moment.
+
+## Verification
+
+After about 30 to 40 seconds, every container should show `(healthy)`:
+
+```bash
+docker ps --format 'table {{.Names}}\t{{.Status}}'
+```
+
+If a container shows `(unhealthy)`, inspect the last check results:
+
+```bash
+docker inspect azurite-staging --format '{{json .State.Health}}'
+docker inspect caddy-rp --format '{{json .State.Health}}'
+```
